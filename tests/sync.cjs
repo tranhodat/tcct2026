@@ -10,9 +10,9 @@ global.fetch=async(url,options)=>{
  return {ok:true,status:200,json:async()=>({content:Buffer.from(JSON.stringify(shared)).toString('base64'),sha})};
 };
 async function api(method='GET',body,authorized=false){const res={setHeader(){},status(c){this.code=c;return this},json(data){this.data=data;return this}};await handler({method,body,headers:authorized?{'x-edit-password':'editor'}:{}},res);return res;}
-function app(storage=new Map()){
+function app(storage=new Map(),quota=Infinity){
  let js=fs.readFileSync('index.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1];js=js.replace('init();','globalThis.test={S,G,syncState,syncShared,persistState,recoveryPlan};');
- const ctx={console,TextEncoder,URL,crypto:require('node:crypto').webcrypto,window:{},document:{addEventListener(){}},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},requestAnimationFrame:()=>1,cancelAnimationFrame(){},setTimeout,clearTimeout,fetch:async(url,options={})=>{assert.equal(url,'/api/state');const r=await api(options.method||'GET',options.body?JSON.parse(options.body):undefined,!!options.headers?.['X-Edit-Password']);return {ok:r.code<300,status:r.code,json:async()=>r.data}}};
+ const ctx={console,TextEncoder,URL,crypto:require('node:crypto').webcrypto,window:{},document:{addEventListener(){},querySelector:()=>({})},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>{if(String(v).length>quota)throw Object.assign(Error('QuotaExceededError'),{name:'QuotaExceededError'});storage.set(k,v)},removeItem:k=>storage.delete(k)},requestAnimationFrame:()=>1,cancelAnimationFrame(){},setTimeout,clearTimeout,fetch:async(url,options={})=>{assert.equal(url,'/api/state');const r=await api(options.method||'GET',options.body?JSON.parse(options.body):undefined,!!options.headers?.['X-Edit-Password']);return {ok:r.code<300,status:r.code,json:async()=>r.data}}};
  vm.createContext(ctx);vm.runInContext(js,ctx);return {ctx,t:ctx.test,storage};
 }
 (async()=>{
@@ -30,5 +30,8 @@ function app(storage=new Map()){
  await second.t.syncShared();assert.equal(second.t.S.docs.length,2);assert(second.t.recoveryPlan().state.docs.some(d=>d.id==='stale'));
  const third=app();await third.t.syncShared();assert(third.t.S.docs.some(d=>d.id==='new'));
  first.ctx.fetch=async()=>{throw Error('offline')};first.t.S.docs.push({id:'offline'});await assert.rejects(first.t.persistState(),/offline/);assert(JSON.parse(first.storage.get('solop.pendingState')).state.docs.some(d=>d.id==='offline'));
+ const full=app(new Map(),10);await full.t.syncShared();assert(full.t.syncState.ready);assert(full.t.S.docs.some(d=>d.id==='new'));
+ full.t.G.token='editor';full.t.S.courses.push({id:'tthcm-test',name:'Tư tưởng Hồ Chí Minh'});await full.t.persistState();assert(shared.courses.some(c=>c.id==='tthcm-test'));
+ console.log('PASS: full/blocked browser storage does not block sync or course creation.');
  console.log('PASS: public canonical reads, server time/revision, stale-clock cache replacement, legacy recovery, cross-device updates, concurrent-write rejection and offline pending preservation.');
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{global.fetch=originalFetch});
