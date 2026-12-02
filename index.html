@@ -519,9 +519,17 @@ const stateKey={announcements:'anns'};
 const stateList=col=>S[stateKey[col]||col];
 const syncState={revision:null,busy:false,error:'',ready:false};
 function sharedSnapshot(){return {events:S.events,anns:S.anns,folders:S.folders,docs:S.docs,courses:S.courses,albums:S.albums,aiTools:S.aiTools,cls:S.cls};}
+function saveLocal(key,value){
+ const put=()=>{try{localStorage.setItem(key,value);return true}catch{return false}};
+ if(put())return true;
+ for(const k of ['solop.newsCache','solop.rssCache'])try{localStorage.removeItem(k)}catch{}
+ return put();
+}
 function persistState(){
- const payload=clone(sharedSnapshot()),pendingId=uid();
- try{localStorage.setItem(STORAGE_KEY,JSON.stringify({...payload,updatedAt:Date.now()}));localStorage.setItem('solop.pendingState',JSON.stringify({id:pendingId,state:payload}));}catch(e){throw new Error('Không lưu được bản dự phòng trên máy.');}
+ const payload=clone(sharedSnapshot()),pendingId=uid(),pendingRaw=JSON.stringify({id:pendingId,state:payload});
+ let savedLocal=saveLocal(STORAGE_KEY,JSON.stringify({...payload,updatedAt:Date.now()}));
+ if(!saveLocal('solop.pendingState',pendingRaw)){savedLocal=false;try{localStorage.removeItem(STORAGE_KEY)}catch{}saveLocal('solop.pendingState',pendingRaw);}
+ if(!savedLocal)toast(G.token?'Bộ nhớ trình duyệt đầy hoặc bị chặn: không lưu được bản dự phòng trên máy, dữ liệu vẫn được gửi lên server.':'Bộ nhớ trình duyệt đầy hoặc bị chặn: thay đổi chưa được lưu trên máy này.');
  sched();if(!G.token)return;
  return enqueue('github-write',async()=>{
   try{
@@ -530,7 +538,7 @@ function persistState(){
    const data=await r.json();if(!r.ok)throw new Error(data.message||'Không đồng bộ được dữ liệu lên server.');
    auditNotice(r);syncState.revision=data.revision;syncState.error='';
    const pending=readLocalJson('pendingState',null);
-   if(pending?.id===pendingId){localStorage.setItem('solop.pendingState','null');localStorage.setItem(STORAGE_KEY,JSON.stringify(data.state));}
+   if(pending?.id===pendingId){saveLocal('solop.pendingState','null');saveLocal(STORAGE_KEY,JSON.stringify(data.state));}
   }catch(e){syncState.error=e.message;sched();throw e;}
  });
 }
@@ -542,16 +550,16 @@ async function syncShared(){
   {
    data.state=data.state||{events:[],anns:[],folders:[],docs:[],courses:[],albums:[],cls:{}};
    const local=localStorage.getItem(STORAGE_KEY);
-   if(!syncState.ready&&local){let previous;try{previous=JSON.parse(local)||{}}catch{previous={}}if(JSON.stringify(previous.docs)!==JSON.stringify(data.state.docs)||JSON.stringify(previous.courses)!==JSON.stringify(data.state.courses)||JSON.stringify(previous.albums)!==JSON.stringify(data.state.albums))localStorage.setItem('solop.recoveryState',local);}
-   localStorage.setItem(STORAGE_KEY,JSON.stringify(data.state));loadState();
+   if(!syncState.ready&&local){let previous;try{previous=JSON.parse(local)||{}}catch{previous={}}if(JSON.stringify(previous.docs)!==JSON.stringify(data.state.docs)||JSON.stringify(previous.courses)!==JSON.stringify(data.state.courses)||JSON.stringify(previous.albums)!==JSON.stringify(data.state.albums))saveLocal('solop.recoveryState',local);}
+   saveLocal(STORAGE_KEY,JSON.stringify(data.state));loadState(data.state);
   }
   syncState.revision=data.revision;syncState.ready=true;syncState.error='';return changed;
  }catch(e){syncState.error=e.message;return false;}finally{syncState.busy=false;sched();}
 }
-function loadState(){
+function loadState(given){
   try{
-    const raw=localStorage.getItem(STORAGE_KEY); if(!raw) return;
-    const state=JSON.parse(raw);
+    const raw=given?null:localStorage.getItem(STORAGE_KEY); if(!given&&!raw) return;
+    const state=given||JSON.parse(raw);
     S.events=Array.isArray(state.events)?state.events:[];
     S.anns=(Array.isArray(state.anns)?state.anns:Array.isArray(state.announcements)?state.announcements:[]).filter(a=>a&&typeof a==='object');
     S.folders=Array.isArray(state.folders)?state.folders:[];
